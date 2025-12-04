@@ -1,15 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Bot, Sparkles, Send, Copy, AlertTriangle } from 'lucide-react';
+import { Bot, Sparkles, Send, Copy, AlertTriangle, PlusSquare, Trash2 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { useActiveNote, useNotes } from '@/lib/notebookService';
+import { useActiveNote, useNotes, useNotebookActions } from '@/lib/notebookService';
 import { askAssistant, buildContext } from '@/lib/chatAdapter';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { MODELS } from '@/lib/chat';
 import { Badge } from './ui/badge';
+import { Label } from './ui/label';
+import { Checkbox } from './ui/checkbox';
+import { Slider } from './ui/slider';
+import { AssistantContextConfig } from '@/types/notebook';
+import { useForm, Controller } from 'react-hook-form';
 interface RightCabinetProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -22,24 +27,45 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
   const [model, setModel] = useState(MODELS[0].id);
   const activeNote = useActiveNote();
   const allNotes = useNotes();
+  const { updateNote } = useNotebookActions();
+  const { control, watch } = useForm<AssistantContextConfig>({
+    defaultValues: {
+      includeLinkedNotes: true,
+      includeVault: false,
+      maxTokens: 4000,
+    }
+  });
+  const contextConfig = watch();
   const handleSend = async () => {
     if (!prompt.trim()) return;
+    const userPrompt = prompt;
+    setPrompt('');
     setIsLoading(true);
-    setConversation(prev => [...prev, { role: 'user', content: prompt }]);
+    setConversation(prev => [...prev, { role: 'user', content: userPrompt }]);
+    let fullResponse = '';
     setStreamingMessage('');
-    const context = buildContext(activeNote, [], false, allNotes);
+    const context = buildContext(activeNote, allNotes, contextConfig);
     try {
-      await askAssistant(prompt, context, model, (chunk) => {
+      await askAssistant(userPrompt, context, model, (chunk) => {
+        fullResponse += chunk;
         setStreamingMessage(prev => prev + chunk);
       });
     } catch (error) {
       console.error("AI Assistant Error:", error);
-      setStreamingMessage("Sorry, I encountered an error.");
+      fullResponse = "Sorry, I encountered an error.";
+      setStreamingMessage(fullResponse);
     } finally {
-      setConversation(prev => [...prev, { role: 'assistant', content: streamingMessage }]);
+      setConversation(prev => [...prev, { role: 'assistant', content: fullResponse }]);
       setStreamingMessage('');
       setIsLoading(false);
-      setPrompt('');
+    }
+  };
+  const handleInsert = () => {
+    if (!activeNote || conversation.length === 0) return;
+    const lastResponse = conversation.filter(m => m.role === 'assistant').pop();
+    if (lastResponse) {
+        const contentToInsert = `\n\n---\n*AI Assistant Response:*\n${lastResponse.content}\n`;
+        updateNote(activeNote.id, { content: activeNote.content + contentToInsert });
     }
   };
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -59,21 +85,29 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
           <SheetDescription>
             Your context-aware assistant. Ask questions about your notes or generate content.
           </SheetDescription>
-          <div className="text-xs text-muted-foreground p-2 bg-muted rounded-md flex items-center gap-2">
-            <AlertTriangle className="size-4" />
-            <span>AI requests are rate-limited. Quotas may apply.</span>
-          </div>
         </SheetHeader>
+        <div className="p-4 border-y my-4">
+            <h3 className="text-sm font-medium mb-2">Context Configuration</h3>
+            <div className="space-y-3">
+                <div className="flex items-center space-x-2">
+                    <Controller name="includeLinkedNotes" control={control} render={({ field }) => <Checkbox id="includeLinked" checked={field.value} onCheckedChange={field.onChange} />} />
+                    <Label htmlFor="includeLinked">Include linked notes</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                    <Controller name="includeVault" control={control} render={({ field }) => <Checkbox id="includeVault" checked={field.value} onCheckedChange={field.onChange} />} />
+                    <Label htmlFor="includeVault">Include entire vault</Label>
+                </div>
+                <div>
+                    <Label>Max Tokens: {contextConfig.maxTokens}</Label>
+                    <Controller name="maxTokens" control={control} render={({ field }) => <Slider value={[field.value]} onValueChange={(v) => field.onChange(v[0])} min={1000} max={8000} step={500} />} />
+                </div>
+            </div>
+        </div>
         <div className="flex-1 overflow-hidden flex flex-col">
-          <ScrollArea className="flex-1 p-4 -mx-4">
+          <ScrollArea className="flex-1 pr-4">
             <div className="space-y-4">
               {conversation.map((msg, index) => (
-                <motion.div
-                  key={index}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
+                <motion.div key={index} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-[80%] p-3 rounded-lg ${msg.role === 'user' ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
@@ -100,37 +134,18 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
             </div>
           </ScrollArea>
         </div>
-        <SheetFooter className="flex flex-col gap-2">
+        <SheetFooter className="flex flex-col gap-2 pt-2">
           <div className="flex items-center gap-2">
             <Select value={model} onValueChange={setModel}>
-              <SelectTrigger className="flex-1">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MODELS.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
+              <SelectTrigger className="flex-1"><SelectValue /></SelectTrigger>
+              <SelectContent>{MODELS.map((m) => (<SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>))}</SelectContent>
             </Select>
-            <Button variant="outline" size="icon" onClick={() => navigator.clipboard.writeText(conversation.map(m => `${m.role}: ${m.content}`).join('\n\n'))}>
-              <Copy className="size-4" />
-            </Button>
+            <Button variant="outline" size="icon" onClick={handleInsert} title="Insert into note"><PlusSquare className="size-4" /></Button>
+            <Button variant="outline" size="icon" onClick={() => setConversation([])} title="Clear conversation"><Trash2 className="size-4" /></Button>
           </div>
           <div className="flex gap-2 items-end">
-            <Textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask the assistant..."
-              className="flex-1 min-h-[42px] max-h-32 resize-none"
-              rows={1}
-              disabled={isLoading}
-            />
-            <Button onClick={handleSend} disabled={isLoading || !prompt.trim()}>
-              <Send className="w-4 h-4" />
-            </Button>
+            <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={handleKeyDown} placeholder="Ask the assistant..." className="flex-1 min-h-[42px] max-h-32 resize-none" rows={1} disabled={isLoading} />
+            <Button onClick={handleSend} disabled={isLoading || !prompt.trim()}><Send className="w-4 h-4" /></Button>
           </div>
         </SheetFooter>
       </SheetContent>
