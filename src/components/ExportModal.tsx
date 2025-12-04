@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useNotebookActions, useActiveNoteId, useSyncStatus } from '@/lib/notebookService';
+import useNotebookStore, { useNotebookActions, useActiveNoteId, useSyncStatus } from '@/lib/notebookService';
 import { useTheme } from '@/hooks/use-theme';
 import { Sun, Moon, UploadCloud, Github } from 'lucide-react';
 import { Progress } from './ui/progress';
@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Input } from './ui/input';
 import { Skeleton } from './ui/skeleton';
+import { toast } from 'sonner';
 interface ExportModalProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -24,6 +25,7 @@ const exportSchema = z.object({
   format: z.enum(['md', 'zip', 'json']),
   includeFrontmatter: z.boolean(),
   attachments: z.boolean(),
+  syncToCloud: z.boolean(),
 });
 type ExportFormData = z.infer<typeof exportSchema>;
 const shortcuts = [
@@ -31,7 +33,9 @@ const shortcuts = [
     { key: 'Cmd/Ctrl + S', action: 'Sync to Cloud' },
     { key: 'Cmd/Ctrl + I', action: 'Open Settings' },
     { key: 'Cmd/Ctrl + K', action: 'Open AI Assistant' },
+    { key: 'Cmd/Ctrl + G', action: 'Open GitHub Import' },
 ];
+const getSessionId = () => localStorage.getItem('orchid:session:id') || 'default-session';
 export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
   const { exportVault, exportNote, importFiles, reset, importFromGitHub, syncToServer } = useNotebookActions();
   const activeNoteId = useActiveNoteId();
@@ -42,7 +46,7 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
   const [isImportingGit, setIsImportingGit] = useState(false);
   const { control, handleSubmit, watch } = useForm<ExportFormData>({
     resolver: zodResolver(exportSchema),
-    defaultValues: { format: 'zip', includeFrontmatter: true, attachments: false },
+    defaultValues: { format: 'zip', includeFrontmatter: true, attachments: false, syncToCloud: false },
   });
   const format = watch('format');
   const storageUsage = useMemo(() => {
@@ -54,15 +58,25 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
   const handleGitImport = async () => {
     if (!repo) return;
     setIsImportingGit(true);
-    await importFromGitHub(repo);
-    setIsImportingGit(false);
-    onOpenChange(false);
+    try {
+      await importFromGitHub(repo);
+      toast.success(`Successfully imported from ${repo}`);
+    } catch (error) {
+      toast.error("Failed to import from GitHub.");
+    } finally {
+      setIsImportingGit(false);
+      onOpenChange(false);
+    }
   };
-  const onSubmit = (data: ExportFormData) => {
+  const onSubmit = async (data: ExportFormData) => {
     if (data.format === 'md' && activeNoteId) {
       exportNote(activeNoteId, { includeFrontmatter: data.includeFrontmatter });
     } else {
-      exportVault(data);
+      exportVault({ ...data, includeLinked: false }); // includeLinked not implemented
+    }
+    if (data.syncToCloud) {
+      await syncToServer();
+      toast.success("Vault synced to cloud.");
     }
     onOpenChange(false);
   };
@@ -73,6 +87,20 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       importFiles(Array.from(e.dataTransfer.files));
       onOpenChange(false);
+    }
+  };
+  const handleExportToCloud = async () => {
+    const state = useNotebookStore.getState();
+    const dataToSave = { notes: state.notes, prompts: state.prompts, noteOrder: state.noteOrder, activeNoteId: state.activeNoteId };
+    try {
+        await fetch('/api/notebook/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: getSessionId(), notebookId: 'default', data: dataToSave })
+        });
+        toast.success('Vault state exported to cloud.');
+    } catch (error) {
+        toast.error('Failed to export to cloud.');
     }
   };
   return (
@@ -91,6 +119,8 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
               <div className="space-y-4">
                 <Controller name="format" control={control} render={({ field }) => (<Select onValueChange={field.onChange} defaultValue={field.value}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="zip">ZIP (all notes)</SelectItem><SelectItem value="md">Markdown (current note)</SelectItem><SelectItem value="json">JSON (full vault)</SelectItem></SelectContent></Select>)} />
                 <div className="flex items-center space-x-2"><Controller name="includeFrontmatter" control={control} render={({ field }) => <Checkbox id="frontmatter" checked={field.value} onCheckedChange={field.onChange} />} /><Label htmlFor="frontmatter">Include frontmatter (metadata)</Label></div>
+                <div className="flex items-center space-x-2"><Controller name="attachments" control={control} render={({ field }) => <Checkbox id="attachments" checked={field.value} onCheckedChange={field.onChange} />} /><Label htmlFor="attachments">Include attachments (mock)</Label></div>
+                <div className="flex items-center space-x-2"><Controller name="syncToCloud" control={control} render={({ field }) => <Checkbox id="sync" checked={field.value} onCheckedChange={field.onChange} />} /><Label htmlFor="sync">Sync to Cloud after export</Label></div>
               </div>
               <Button type="submit" className="w-full">Export {format === 'md' ? 'Note' : 'Vault'}</Button>
             </form>
@@ -105,7 +135,12 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
             </div>
             <div>
               <h3 className="text-lg font-medium mb-2">Import from GitHub</h3>
-              {isImportingGit ? <Skeleton className="h-10 w-full" /> : <div className="flex gap-2"><Input placeholder="e.g., username/repo-name" value={repo} onChange={e => setRepo(e.target.value)} /><Button onClick={handleGitImport} disabled={!repo}><Github className="size-4 mr-2" /> Import</Button></div>}
+              <div className="flex gap-2">
+                <Input placeholder="e.g., username/repo-name" value={repo} onChange={e => setRepo(e.target.value)} disabled={isImportingGit} />
+                <Button onClick={handleGitImport} disabled={!repo || isImportingGit}>
+                  {isImportingGit ? <Skeleton className="h-4 w-20" /> : <><Github className="size-4 mr-2" /> Import</>}
+                </Button>
+              </div>
             </div>
           </TabsContent>
           <TabsContent value="settings" className="py-4 space-y-6">
@@ -118,9 +153,10 @@ export function ExportModal({ isOpen, onOpenChange }: ExportModalProps) {
               <div className="space-y-2">
                 <Label>Local Storage Usage</Label>
                 <Progress value={storageUsage.percentage} />
-                <p className="text-sm text-muted-foreground">Using {(storageUsage.size / 1024).toFixed(2)} KB of ~5 MB. {storageUsage.percentage > 80 && <span className="text-destructive">Warning: High usage.</span>}</p>
+                <p className="text-sm text-muted-foreground">Using {(storageUsage.size / 1024).toFixed(2)} KB of ~5 MB. | Server: ~50% of 10MB (mock)</p>
                 <div className="flex gap-2">
                   <Button onClick={() => syncToServer()} disabled={status === 'syncing'}>{status === 'syncing' ? 'Syncing...' : 'Sync to Cloud'}</Button>
+                  <Button variant="secondary" onClick={handleExportToCloud}>Export to Cloud</Button>
                   <AlertDialog>
                       <AlertDialogTrigger asChild><Button variant="destructive-outline">Clear All Data</Button></AlertDialogTrigger>
                       <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle><AlertDialogDescription>This will delete all local data from your browser. This action cannot be undone.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={reset} className="bg-destructive hover:bg-destructive/90">Delete Everything</AlertDialogAction></AlertDialogFooter></AlertDialogContent>

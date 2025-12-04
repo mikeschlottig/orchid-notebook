@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { File, Star, Bot, Code, Plus, Import, Settings, LifeBuoy, BookOpen, Search, Trash2, GripVertical, FileText, BrainCircuit } from "lucide-react";
+import { File, Star, Bot, Plus, Import, Settings, LifeBuoy, Search, GripVertical, FileText, BrainCircuit, Save, Trash2 } from "lucide-react";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -15,6 +15,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { ScrollArea } from "./ui/scroll-area";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "./ui/card";
+import { toast } from "sonner";
 const SortableNoteItem = ({ note, isActive }: { note: Note, isActive: boolean }) => {
   const { setActiveNoteId, deleteNote, toggleFavorite, updateNote } = useNotebookActions();
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: note.id });
@@ -29,8 +31,8 @@ const SortableNoteItem = ({ note, isActive }: { note: Note, isActive: boolean })
   };
   return (
     <div ref={setNodeRef} style={style} {...attributes}>
-      <AlertDialog>
-        <Dialog open={isRenaming} onOpenChange={setIsRenaming}>
+      <Dialog open={isRenaming} onOpenChange={setIsRenaming}>
+        <AlertDialog>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <SidebarMenuItem className="relative group" onContextMenu={(e) => e.preventDefault()}>
@@ -48,17 +50,17 @@ const SortableNoteItem = ({ note, isActive }: { note: Note, isActive: boolean })
               <AlertDialogTrigger asChild><DropdownMenuItem className="text-destructive">Delete</DropdownMenuItem></AlertDialogTrigger>
             </DropdownMenuContent>
           </DropdownMenu>
-          <DialogContent>
-            <DialogHeader><DialogTitle>Rename Note</DialogTitle></DialogHeader>
-            <Input value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleRename()} />
-            <Button onClick={handleRename}>Save</Button>
-          </DialogContent>
-        </Dialog>
-        <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>Are you sure?</AlertDialogTitle><AlertDialogDescription>This will permanently delete "{note.title}".</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => deleteNote(note.id)} className="bg-destructive hover:bg-destructive/90">Delete</AlertDialogAction></AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          <AlertDialogContent>
+            <AlertDialogHeader><AlertDialogTitle>Are you sure?</AlertDialogTitle><AlertDialogDescription>This will permanently delete "{note.title}".</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => deleteNote(note.id)} className="bg-destructive hover:bg-destructive/90">Delete</AlertDialogAction></AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Rename Note</DialogTitle></DialogHeader>
+          <Input value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleRename()} />
+          <Button onClick={handleRename}>Save</Button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
@@ -74,12 +76,69 @@ const SpecialNoteView = ({ note, icon }: { note: Note | undefined, icon: React.R
         </SidebarMenuItem>
     );
 };
+const PromptEditor = () => {
+    const prompts = usePrompts();
+    const { addPrompt, updatePrompt, deletePrompt } = useNotebookActions();
+    const [newPromptTitle, setNewPromptTitle] = useState('');
+    const [newPromptContent, setNewPromptContent] = useState('');
+    const handleAddPrompt = () => {
+        if (!newPromptTitle.trim() || !newPromptContent.trim()) {
+            toast.error("Prompt title and content cannot be empty.");
+            return;
+        }
+        addPrompt(newPromptTitle, newPromptContent);
+        setNewPromptTitle('');
+        setNewPromptContent('');
+        toast.success("Prompt added to library.");
+    };
+    const PromptItem = ({ prompt }: { prompt: Note }) => {
+        const [title, setTitle] = useState(prompt.title);
+        const [content, setContent] = useState(prompt.content);
+        const handleSave = () => {
+            if (title !== prompt.title || content !== prompt.content) {
+                updatePrompt(prompt.id, { title, content });
+                toast.success("Prompt updated.");
+            }
+        };
+        return (
+            <Card>
+                <CardHeader className="p-2">
+                    <Input value={title} onChange={e => setTitle(e.target.value)} onBlur={handleSave} className="font-semibold" />
+                </CardHeader>
+                <CardContent className="p-2">
+                    <Textarea value={content} onChange={e => setContent(e.target.value)} onBlur={handleSave} rows={3} className="text-sm" />
+                </CardContent>
+                <CardFooter className="p-2 flex justify-end">
+                    <AlertDialog>
+                        <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className="text-destructive"><Trash2 className="size-4" /></Button></AlertDialogTrigger>
+                        <AlertDialogContent>
+                            <AlertDialogHeader><AlertDialogTitle>Delete Prompt?</AlertDialogTitle><AlertDialogDescription>This action cannot be undone.</AlertDialogDescription></AlertDialogHeader>
+                            <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => deletePrompt(prompt.id)} className="bg-destructive hover:bg-destructive/90">Delete</AlertDialogAction></AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
+                </CardFooter>
+            </Card>
+        );
+    };
+    return (
+        <div className="flex flex-col h-full">
+            <Card className="mb-4">
+                <CardHeader className="p-2"><CardTitle className="text-base">New Prompt</CardTitle></CardHeader>
+                <CardContent className="p-2 space-y-2">
+                    <Input placeholder="Prompt Title" value={newPromptTitle} onChange={e => setNewPromptTitle(e.target.value)} />
+                    <Textarea placeholder="Prompt Content..." value={newPromptContent} onChange={e => setNewPromptContent(e.target.value)} rows={3} />
+                </CardContent>
+                <CardFooter className="p-2"><Button size="sm" className="w-full" onClick={handleAddPrompt}>Add to Library</Button></CardFooter>
+            </Card>
+            <ScrollArea className="flex-1"><div className="space-y-2">{prompts.map(p => <PromptItem key={p.id} prompt={p} />)}</div></ScrollArea>
+        </div>
+    );
+};
 export function AppSidebar(): JSX.Element {
   const allNotes = useNotes();
   const favoriteNotes = useFavoriteNotes();
-  const prompts = usePrompts();
   const activeNoteId = useActiveNoteId();
-  const { createNote, importFiles, searchNotes, reorderNotes, addPrompt } = useNotebookActions();
+  const { createNote, importFiles, searchNotes, reorderNotes } = useNotebookActions();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const handleDragEnd = (event: any) => {
     const { active, over } = event;
@@ -104,8 +163,6 @@ export function AppSidebar(): JSX.Element {
   const specialNotes = {
     'Agents.md': allNotes.find(n => n.title === 'Agents.md'),
     'Claude-Skills': allNotes.find(n => n.title === 'Claude-Skills'),
-    'Prompt-Library': allNotes.find(n => n.title === 'Prompt-Library'),
-    'Favorite-Links': allNotes.find(n => n.title === 'Favorite-Links'),
   };
   const regularNotes = allNotes.filter(n => !Object.values(specialNotes).some(sn => sn?.id === n.id));
   return (
@@ -132,8 +189,6 @@ export function AppSidebar(): JSX.Element {
             <SidebarMenu>
                 <SpecialNoteView note={specialNotes['Agents.md']} icon={<Bot className="size-4 mr-2" />} />
                 <SpecialNoteView note={specialNotes['Claude-Skills']} icon={<BrainCircuit className="size-4 mr-2" />} />
-                <SpecialNoteView note={specialNotes['Prompt-Library']} icon={<FileText className="size-4 mr-2" />} />
-                <SpecialNoteView note={specialNotes['Favorite-Links']} icon={<Star className="size-4 mr-2" />} />
             </SidebarMenu>
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
               <SortableContext items={regularNotes.map(n => n.id)} strategy={verticalListSortingStrategy}>
@@ -145,8 +200,7 @@ export function AppSidebar(): JSX.Element {
             <SidebarMenu>{favoriteNotes.length > 0 ? favoriteNotes.map(note => <SortableNoteItem key={note.id} note={note} isActive={note.id === activeNoteId} />) : <div className="p-4 text-center text-xs text-muted-foreground">No favorites yet.</div>}</SidebarMenu>
           </TabsContent>
           <TabsContent value="prompts" className="mt-2 flex-1 overflow-y-auto">
-            <Button size="sm" className="w-full mb-2" onClick={() => addPrompt('New Prompt', '')}>Add Prompt</Button>
-            <ScrollArea className="h-[calc(100%-2.5rem)]"><div className="space-y-2">{prompts.map(p => <div key={p.id} className="p-2 border rounded-md text-sm">{p.title}</div>)}</div></ScrollArea>
+            <PromptEditor />
           </TabsContent>
         </Tabs>
       </SidebarContent>
