@@ -86,7 +86,8 @@ function runSetupCommands() {
     "bun install react-markdown remark-gfm",
     "bun install @dnd-kit/core @dnd-kit/sortable",
     "bun add lunr",
-    "bun install lunr @types/lunr"
+    "bun install lunr @types/lunr",
+    "bun add jszip file-saver lunr"
 ];
     
     if (commands.length === 0) {

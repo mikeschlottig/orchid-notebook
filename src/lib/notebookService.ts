@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { Note, Folder, VFSNode, ExportOptions } from '@/types/notebook';
@@ -68,6 +69,7 @@ interface NotebookState {
   };
 }
 let syncTimeout: NodeJS.Timeout;
+let searchTimeout: NodeJS.Timeout;
 const useNotebookStore = create<NotebookState>()(
   immer((set, get) => ({
     notes: {},
@@ -121,11 +123,14 @@ const useNotebookStore = create<NotebookState>()(
                 tree.push(node);
             }
         });
+        const getNodeLabel = (node: VFSNode) => {
+            return node.type === 'folder' ? (node as unknown as Folder).name : (node as unknown as Note).title;
+        };
         const sortNodes = (nodes: VFSNode[]) => {
             nodes.sort((a, b) => {
                 if (a.type === 'folder' && b.type !== 'folder') return -1;
                 if (a.type !== 'folder' && b.type === 'folder') return 1;
-                return a.title.localeCompare(b.title);
+                return getNodeLabel(a).localeCompare(getNodeLabel(b));
             });
             nodes.forEach(node => {
                 if (node.type === 'folder' && node.children) {
@@ -323,7 +328,10 @@ const useNotebookStore = create<NotebookState>()(
       },
       setSearchTerm: (query) => {
         set({ searchTerm: query });
-        get().actions.search(query);
+        clearTimeout(searchTimeout);
+        searchTimeout = setTimeout(() => {
+          get().actions.search(query);
+        }, 250);
       },
       syncToServer: async () => {
         clearTimeout(syncTimeout);
@@ -372,17 +380,30 @@ const useNotebookStore = create<NotebookState>()(
   }))
 );
 export const useNotebookActions = () => useNotebookStore((state) => state.actions);
-export const useNotes = () => useNotebookStore((state) => Object.values(state.notes));
+export const useNotes = () => {
+  const notesMap = useNotebookStore((state) => state.notes);
+  return useMemo(() => Object.values(notesMap), [notesMap]);
+};
 export const useTree = () => useNotebookStore((state) => state.tree);
-export const usePrompts = () => useNotebookStore((state) => Object.values(state.prompts).sort((a, b) => b.updatedAt - a.updatedAt));
-export const useFavoriteNotes = () => useNotebookStore((state) => Object.values(state.notes).filter(n => n.isFavorite).sort((a, b) => b.updatedAt - a.updatedAt));
+export const usePrompts = () => {
+  const promptsMap = useNotebookStore((state) => state.prompts);
+  return useMemo(() => Object.values(promptsMap).sort((a, b) => b.updatedAt - a.updatedAt), [promptsMap]);
+};
+export const useFavoriteNotes = () => {
+  const notesMap = useNotebookStore((state) => state.notes);
+  return useMemo(() => Object.values(notesMap).filter(n => n.isFavorite).sort((a, b) => b.updatedAt - a.updatedAt), [notesMap]);
+};
 export const useActiveNoteId = () => useNotebookStore((state) => state.activeNoteId);
 export const useIsLoaded = () => useNotebookStore((state) => state.isLoaded);
-export const useSyncStatus = () => useNotebookStore((state) => ({ status: state.syncStatus, lastSynced: state.lastSynced }));
+export const useSyncStatus = () => {
+  const status = useNotebookStore((state) => state.syncStatus);
+  const lastSynced = useNotebookStore((state) => state.lastSynced);
+  return useMemo(() => ({ status, lastSynced }), [status, lastSynced]);
+};
 export const useActiveNote = () => {
     const notes = useNotebookStore((state) => state.notes);
     const activeNoteId = useNotebookStore((state) => state.activeNoteId);
-    return activeNoteId ? notes[activeNoteId] : null;
+    return useMemo(() => activeNoteId ? notes[activeNoteId] : null, [notes, activeNoteId]);
 };
 export const useSearchResults = () => useNotebookStore((state) => state.searchResults);
 export const useSearchTerm = () => useNotebookStore((state) => state.searchTerm);

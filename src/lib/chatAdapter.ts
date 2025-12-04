@@ -1,8 +1,8 @@
 import { chatService } from './chat';
 import { Note, AssistantContextConfig } from '@/types/notebook';
-import { useNotebookActions, usePrompts } from './notebookService';
+import useNotebookStore from './notebookService';
 export const getLinkedNotes = (content: string, allNotes: Note[]): Note[] => {
-    const { computeBacklinks } = useNotebookActions.getState();
+    const computeBacklinks = useNotebookStore.getState().actions.computeBacklinks;
     const links = computeBacklinks(content);
     return allNotes.filter(note => links.includes(note.title));
 };
@@ -66,5 +66,5 @@ export const exportTranscript = (conversation: { role: 'user' | 'assistant', con
     return { md, json };
 };
 export const getPresets = () => {
-    return usePrompts.getState();
+    return Object.values(useNotebookStore.getState().prompts);
 };
