@@ -83,7 +83,8 @@ function runSetupCommands() {
     "bun add rehype-highlight@^6.0.0",
     "bun add jszip@^3.10.1",
     "bun add file-saver@^2.0.5",
-    "bun install react-markdown remark-gfm"
+    "bun install react-markdown remark-gfm",
+    "bun install @dnd-kit/core @dnd-kit/sortable"
 ];
     
     if (commands.length === 0) {
