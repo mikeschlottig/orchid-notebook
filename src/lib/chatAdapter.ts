@@ -3,7 +3,7 @@ import { Note, AssistantContextConfig } from '@/types/notebook';
 import { useNotebookActions, usePrompts } from './notebookService';
 export const getLinkedNotes = (content: string, allNotes: Note[]): Note[] => {
     const { computeBacklinks } = useNotebookActions.getState();
-    const { links } = computeBacklinks(content);
+    const links = computeBacklinks(content);
     return allNotes.filter(note => links.includes(note.title));
 };
 export const buildContext = (

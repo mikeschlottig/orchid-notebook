@@ -1,9 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Bot, Sparkles, Send, Copy, PlusSquare, Trash2, FileText } from 'lucide-react';
+import { Bot, Sparkles, Send, PlusSquare, Trash2, FileText, Save } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useActiveNote, useNotes, useNotebookActions, usePrompts } from '@/lib/notebookService';
 import { askAssistant, buildContext, estimateTokens, exportTranscript } from '@/lib/chatAdapter';
@@ -17,6 +17,8 @@ import { AssistantContextConfig } from '@/types/notebook';
 import { useForm, Controller } from 'react-hook-form';
 import { saveAs } from 'file-saver';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { useHotkeys } from 'react-hotkeys-hook';
+import { toast } from 'sonner';
 interface RightCabinetProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -59,11 +61,13 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
       setIsLoading(false);
     }
   };
+  useHotkeys('meta+enter', handleSend, { enableOnFormTags: true });
   const lastResponse = conversation.filter(m => m.role === 'assistant').pop();
   const handleInsert = () => {
     if (!activeNote || !lastResponse) return;
     const contentToInsert = `\n\n---\n*AI Assistant Response:*\n${lastResponse.content}\n`;
     updateNote(activeNote.id, { content: activeNote.content + contentToInsert });
+    toast.success("Response inserted into note.");
   };
   const handleExport = (format: 'md' | 'json') => {
     const { md, json } = exportTranscript(conversation);
@@ -76,9 +80,14 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
       handleSend();
     }
   };
+  const handleSavePrompt = () => {
+    if (!prompt.trim()) return;
+    addPrompt(prompt.slice(0, 30) + '...', prompt);
+    toast.success("Prompt saved to library.");
+  };
   return (
     <Sheet open={isOpen} onOpenChange={onOpenChange}>
-      <SheetContent className="w-[440px] sm:w-[540px] flex flex-col">
+      <SheetContent className="w-[90vw] sm:w-[440px] md:w-[540px] flex flex-col">
         <SheetHeader><SheetTitle className="flex items-center gap-2 text-2xl font-display"><Sparkles className="text-primary" />AI Assistant</SheetTitle><SheetDescription>Your context-aware assistant.</SheetDescription></SheetHeader>
         <div className="p-4 border-y my-4">
             <div className="flex justify-between items-center mb-2">
@@ -109,8 +118,11 @@ export function RightCabinet({ isOpen, onOpenChange }: RightCabinetProps) {
           </div>
           <div className="flex gap-2 items-end">
             <div className="relative flex-1">
-                <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={handleKeyDown} placeholder="Ask the assistant..." className="flex-1 min-h-[42px] max-h-32 resize-none pr-20" rows={1} disabled={isLoading} />
-                <Select onValueChange={(value) => setPrompt(prompts.find(p => p.id === value)?.content || '')}><SelectTrigger className="absolute right-1 top-1/2 -translate-y-1/2 w-auto h-auto p-1 text-xs">Presets</SelectTrigger><SelectContent>{prompts.map(p => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent></Select>
+                <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={handleKeyDown} placeholder="Ask the assistant... (Cmd+Enter to send)" className="flex-1 min-h-[42px] max-h-32 resize-none pr-24" rows={1} disabled={isLoading} />
+                <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  <Button variant="ghost" size="icon" className="h-auto w-auto p-1" onClick={handleSavePrompt} disabled={!prompt.trim()}><Save className="size-3" /></Button>
+                  <Select onValueChange={(value) => setPrompt(prompts.find(p => p.id === value)?.content || '')}><SelectTrigger className="w-auto h-auto p-1 text-xs">Presets</SelectTrigger><SelectContent>{prompts.map(p => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent></Select>
+                </div>
             </div>
             <Button onClick={handleSend} disabled={isLoading || !prompt.trim()}><Send className="w-4 h-4" /></Button>
           </div>
