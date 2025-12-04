@@ -1,11 +1,10 @@
 import { chatService } from './chat';
 import { Note, AssistantContextConfig } from '@/types/notebook';
-import { useNotebookActions } from './notebookService';
-const MAX_CONTEXT_LENGTH = 8000; // Characters
+import { useNotebookActions, usePrompts } from './notebookService';
 export const getLinkedNotes = (content: string, allNotes: Note[]): Note[] => {
     const { computeBacklinks } = useNotebookActions.getState();
-    const linkedTitles = computeBacklinks(content);
-    return allNotes.filter(note => linkedTitles.includes(note.title));
+    const { links } = computeBacklinks(content);
+    return allNotes.filter(note => links.includes(note.title));
 };
 export const buildContext = (
     currentNote: Note | null,
@@ -13,28 +12,33 @@ export const buildContext = (
     config: AssistantContextConfig
 ): string => {
   let context = "You are a helpful AI assistant integrated into the Orchid Notebook application. Your goal is to assist the user with their notes.\n\n";
-  const sections: string[] = [];
+  const sections: { priority: number, title: string, content: string }[] = [];
   if (currentNote) {
-    sections.push(`CURRENT NOTE ("${currentNote.title}"):\n---\n${currentNote.content}`);
+    sections.push({ priority: 1, title: `CURRENT NOTE ("${currentNote.title}")`, content: currentNote.content });
   }
   if (config.includeLinkedNotes && currentNote) {
     const linkedNotes = getLinkedNotes(currentNote.content, allNotes);
     if (linkedNotes.length > 0) {
-        sections.push("LINKED NOTES:\n" + linkedNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n'));
+        sections.push({ priority: 2, title: "LINKED NOTES", content: linkedNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n') });
     }
   }
   if (config.includeVault) {
     const otherNotes = allNotes.filter(note => note.id !== currentNote?.id);
     if (otherNotes.length > 0) {
-        sections.push("OTHER NOTES IN VAULT:\n" + otherNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n'));
+        sections.push({ priority: 3, title: "OTHER NOTES IN VAULT", content: otherNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n') });
     }
   }
-  let combinedContext = "";
-  const sectionBudget = Math.floor(config.maxTokens / (sections.length || 1));
+  sections.sort((a, b) => a.priority - b.priority);
+  let combinedContent = "";
+  let remainingTokens = config.maxTokens;
   for (const section of sections) {
-    combinedContext += section.slice(0, sectionBudget) + "\n\n";
+    if (remainingTokens <= 0) break;
+    const sectionHeader = `${section.title}:\n---\n`;
+    const truncatedContent = section.content.slice(0, remainingTokens - sectionHeader.length);
+    combinedContent += sectionHeader + truncatedContent + "\n\n";
+    remainingTokens -= (sectionHeader.length + truncatedContent.length);
   }
-  return (context + combinedContext).slice(0, config.maxTokens);
+  return (context + combinedContent).slice(0, config.maxTokens);
 };
 export const askAssistant = (
   prompt: string,
@@ -46,5 +50,13 @@ export const askAssistant = (
   return chatService.sendMessage(fullPrompt, model, onChunk);
 };
 export const estimateTokens = (text: string): number => {
-    return Math.ceil(text.length / 4);
+    return Math.ceil((text.split(/\s+/).length) * 1.3);
+};
+export const exportTranscript = (conversation: { role: 'user' | 'assistant', content: string }[]): { md: string, json: string } => {
+    const md = conversation.map(msg => `**${msg.role === 'user' ? 'You' : 'Assistant'}**:\n\n${msg.content}`).join('\n\n---\n\n');
+    const json = JSON.stringify(conversation, null, 2);
+    return { md, json };
+};
+export const getPresets = () => {
+    return usePrompts.getState();
 };
