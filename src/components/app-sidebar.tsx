@@ -1,22 +1,86 @@
-import React, { useState } from "react";
-import { File, Star, Bot, Plus, Import, Settings, LifeBuoy, Search, GripVertical, FileText, BrainCircuit, Save, Trash2 } from "lucide-react";
+import React, { useState, useMemo } from "react";
+import { File, Star, Bot, Plus, Import, Settings, LifeBuoy, Search, GripVertical, FileText, BrainCircuit, Trash2 } from "lucide-react";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuItem, SidebarMenuButton } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useNotes, useFavoriteNotes, useActiveNoteId, useNotebookActions, usePrompts } from "@/lib/notebookService";
-import { Note } from "@/types/notebook";
+import { useNotes, useFavoriteNotes, useActiveNoteId, useNotebookActions, usePrompts, useSearchResults, useSearchTerm } from "@/lib/notebookService";
+import { Note, SearchResult } from "@/types/notebook";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { ScrollArea } from "./ui/scroll-area";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "./ui/card";
 import { toast } from "sonner";
+import { Badge } from "./ui/badge";
+const highlightMatches = (text: string, query: string) => {
+    if (!query) return text;
+    const regex = new RegExp(`(${query.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')})`, 'gi');
+    const parts = text.split(regex);
+    return (
+        <>
+            {parts.map((part, i) =>
+                regex.test(part) ? <mark key={i} className="bg-primary/20 px-0 rounded">{part}</mark> : part
+            )}
+        </>
+    );
+};
+const SearchResultItem = ({ result }: { result: SearchResult }) => {
+    const { setActiveNoteId } = useNotebookActions();
+    const searchTerm = useSearchTerm();
+    const { note, score } = result;
+    const scoreCategory = score > 0.5 ? 'High' : score > 0.1 ? 'Medium' : 'Low';
+    return (
+        <Card className="cursor-pointer hover:bg-accent transition-colors" onClick={() => setActiveNoteId(note.id)}>
+            <CardHeader className="p-2">
+                <div className="flex justify-between items-start">
+                    <span className="font-semibold text-sm">{highlightMatches(note.title, searchTerm)}</span>
+                    <Badge variant={score > 0 ? "secondary" : "outline"} className="text-xs flex-shrink-0">{score > 0 ? scoreCategory : 'Match'}</Badge>
+                </div>
+                <div className="text-xs text-muted-foreground">Updated {new Date(note.updatedAt).toLocaleDateString()}</div>
+            </CardHeader>
+            <CardContent className="p-2 pt-0">
+                <p className="text-xs text-muted-foreground line-clamp-2">{highlightMatches(note.content.slice(0, 150) + '...', searchTerm)}</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                    {note.tags.slice(0,3).map(t => <Badge key={t} variant="outline" className="text-xs">{t}</Badge>)}
+                </div>
+            </CardContent>
+        </Card>
+    );
+};
+const SearchResultsView = ({ results }: { results: SearchResult[] }) => {
+    const [sortBy, setSortBy] = useState<'relevance' | 'date'>('relevance');
+    const searchTerm = useSearchTerm();
+    const sortedResults = useMemo(() => {
+        return [...results].sort((a, b) => {
+            if (sortBy === 'date') {
+                return b.note.updatedAt - a.note.updatedAt;
+            }
+            return b.score - a.score;
+        });
+    }, [results, sortBy]);
+    if (searchTerm && sortedResults.length === 0) {
+        return <div className="p-4 text-center text-xs text-muted-foreground">No matches for "{searchTerm}". Try broader terms.</div>;
+    }
+    return (
+        <div className="flex flex-col h-full">
+            <div className="flex gap-2 p-2 border-b">
+                <Button size="sm" variant={sortBy === 'relevance' ? 'default' : 'outline'} onClick={() => setSortBy('relevance')} className="flex-1">Relevance</Button>
+                <Button size="sm" variant={sortBy === 'date' ? 'default' : 'outline'} onClick={() => setSortBy('date')} className="flex-1">Date</Button>
+            </div>
+            <ScrollArea className="flex-1">
+                <div className="space-y-2 p-2">
+                    {sortedResults.map(result => <SearchResultItem key={result.note.id} result={result} />)}
+                </div>
+            </ScrollArea>
+        </div>
+    );
+};
 const SortableNoteItem = ({ note, isActive }: { note: Note, isActive: boolean }) => {
   const { setActiveNoteId, deleteNote, toggleFavorite, updateNote } = useNotebookActions();
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: note.id });
@@ -138,7 +202,9 @@ export function AppSidebar(): JSX.Element {
   const allNotes = useNotes();
   const favoriteNotes = useFavoriteNotes();
   const activeNoteId = useActiveNoteId();
-  const { createNote, importFiles, searchNotes, reorderNotes } = useNotebookActions();
+  const { createNote, importFiles, setSearchTerm, reorderNotes } = useNotebookActions();
+  const searchResults = useSearchResults();
+  const searchTerm = useSearchTerm();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const handleDragEnd = (event: any) => {
     const { active, over } = event;
@@ -178,7 +244,7 @@ export function AppSidebar(): JSX.Element {
           <Button variant="outline" size="sm" className="flex-1" onClick={() => createNote("Untitled Note")}><Plus className="size-4 mr-2" /> Note</Button>
           <Button variant="outline" size="sm" onClick={handleImport}><Import className="size-4 mr-2" /> Import</Button>
         </div>
-        <div className="px-2"><div className="relative"><Search className="absolute left-2 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" /><Input placeholder="Search notes..." className="pl-8" onChange={(e) => searchNotes(e.target.value)} /></div></div>
+        <div className="px-2"><div className="relative"><Search className="absolute left-2 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" /><Input placeholder="Search notes..." className="pl-8" onChange={(e) => setSearchTerm(e.target.value)} /></div></div>
         <Tabs defaultValue="notes" className="w-full p-2 flex-1 flex flex-col">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="notes">Notes</TabsTrigger>
@@ -186,21 +252,27 @@ export function AppSidebar(): JSX.Element {
             <TabsTrigger value="prompts">Prompts</TabsTrigger>
           </TabsList>
           <TabsContent value="notes" className="mt-2 flex-1 overflow-y-auto">
-            <SidebarMenu>
-                <SpecialNoteView note={specialNotes['Agents.md']} icon={<Bot className="size-4 mr-2" />} />
-                <SpecialNoteView note={specialNotes['Claude-Skills']} icon={<BrainCircuit className="size-4 mr-2" />} />
-            </SidebarMenu>
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={regularNotes.map(n => n.id)} strategy={verticalListSortingStrategy}>
-                <SidebarMenu>{regularNotes.map(note => <SortableNoteItem key={note.id} note={note} isActive={note.id === activeNoteId} />)}</SidebarMenu>
-              </SortableContext>
-            </DndContext>
+            {searchTerm ? <SearchResultsView results={searchResults} /> : (
+                <>
+                    <SidebarMenu>
+                        <SpecialNoteView note={specialNotes['Agents.md']} icon={<Bot className="size-4 mr-2" />} />
+                        <SpecialNoteView note={specialNotes['Claude-Skills']} icon={<BrainCircuit className="size-4 mr-2" />} />
+                    </SidebarMenu>
+                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                      <SortableContext items={regularNotes.map(n => n.id)} strategy={verticalListSortingStrategy}>
+                        <SidebarMenu>{regularNotes.map(note => <SortableNoteItem key={note.id} note={note} isActive={note.id === activeNoteId} />)}</SidebarMenu>
+                      </SortableContext>
+                    </DndContext>
+                </>
+            )}
           </TabsContent>
           <TabsContent value="favorites" className="mt-2 flex-1 overflow-y-auto">
-            <SidebarMenu>{favoriteNotes.length > 0 ? favoriteNotes.map(note => <SortableNoteItem key={note.id} note={note} isActive={note.id === activeNoteId} />) : <div className="p-4 text-center text-xs text-muted-foreground">No favorites yet.</div>}</SidebarMenu>
+            {searchTerm ? <SearchResultsView results={searchResults.filter(r => r.note.isFavorite)} /> : (
+                <SidebarMenu>{favoriteNotes.length > 0 ? favoriteNotes.map(note => <SortableNoteItem key={note.id} note={note} isActive={note.id === activeNoteId} />) : <div className="p-4 text-center text-xs text-muted-foreground">No favorites yet.</div>}</SidebarMenu>
+            )}
           </TabsContent>
           <TabsContent value="prompts" className="mt-2 flex-1 overflow-y-auto">
-            <PromptEditor />
+            {searchTerm ? <SearchResultsView results={searchResults.filter(r => r.note.id.startsWith('prompt-'))} /> : <PromptEditor />}
           </TabsContent>
         </Tabs>
       </SidebarContent>

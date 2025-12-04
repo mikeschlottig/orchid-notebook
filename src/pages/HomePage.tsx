@@ -8,21 +8,25 @@ import { RightCabinet } from '@/components/RightCabinet';
 import { Button } from '@/components/ui/button';
 import { Sparkles, Download, Plus, Search, Cloud, CloudOff, CloudCog } from 'lucide-react';
 import { Toaster } from '@/components/ui/sonner';
-import { useNotebookActions, useActiveNote, useSyncStatus } from '@/lib/notebookService';
+import { useNotebookActions, useActiveNote, useSyncStatus, useSearchResults, useSearchTerm } from '@/lib/notebookService';
 import { ExportModal } from '@/components/ExportModal';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { Popover, PopoverContent, PopoverTrigger, PopoverAnchor } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { toast } from 'sonner';
 export function HomePage() {
   const [isCabinetOpen, setIsCabinetOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const { createNote, searchNotes, syncToServer } = useNotebookActions();
+  const { createNote, setSearchTerm, syncToServer, setActiveNoteId } = useNotebookActions();
   const activeNote = useActiveNote();
   const { status, lastSynced } = useSyncStatus();
   const isMobile = useIsMobile();
+  const searchResults = useSearchResults();
+  const searchTerm = useSearchTerm();
   useHotkeys('meta+s', (e) => { e.preventDefault(); syncToServer(); toast.info("Syncing to cloud..."); }, [syncToServer]);
   useHotkeys('meta+i', (e) => { e.preventDefault(); setIsExportModalOpen(true); }, [setIsExportModalOpen]);
   useHotkeys('meta+k', (e) => { e.preventDefault(); setIsCabinetOpen(true); }, [setIsCabinetOpen]);
@@ -50,10 +54,39 @@ export function HomePage() {
           <main className="py-4 md:py-6 lg:py-8 h-full flex flex-col">
             <header className="flex items-center gap-2 mb-4">
               {isMobile && <SidebarTrigger />}
-              <div className="relative flex-1">
-                <Search className="absolute left-2 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                <Input placeholder="Search all notes..." className="pl-8" onChange={(e) => searchNotes(e.target.value)} />
-              </div>
+              <Popover open={searchTerm.length > 1 && searchResults.length > 0}>
+                <PopoverAnchor asChild>
+                  <div className="relative flex-1">
+                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Search all notes..."
+                      className="pl-8"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                    />
+                  </div>
+                </PopoverAnchor>
+                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                  <ScrollArea className="h-64">
+                    <div className="py-1">
+                      {searchResults.slice(0, 10).map(({ note, score }) => (
+                        <Button
+                          key={note.id}
+                          variant="ghost"
+                          className="w-full h-auto justify-start text-left flex flex-col items-start p-2"
+                          onClick={() => { setActiveNoteId(note.id); }}
+                        >
+                          <div className="flex justify-between w-full items-center">
+                            <span className="font-medium text-sm">{note.title}</span>
+                            <Badge variant="outline" className="text-xs">{score.toFixed(2)}</Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground line-clamp-1 font-normal">{note.content.slice(0, 100)}...</p>
+                        </Button>
+                      ))}
+                    </div>
+                  </ScrollArea>
+                </PopoverContent>
+              </Popover>
               <Button variant="ghost" size="sm" onClick={() => createNote('Untitled Note')}><Plus className="size-4 mr-2" /> New</Button>
               <Button variant="ghost" size="icon" onClick={() => setIsExportModalOpen(true)}><Download className="size-4" /></Button>
               <ThemeToggle className="relative top-0 right-0" />

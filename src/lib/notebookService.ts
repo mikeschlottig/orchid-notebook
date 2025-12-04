@@ -4,8 +4,7 @@ import { Note, ExportOptions } from '@/types/notebook';
 import { v4 as uuidv4 } from 'uuid';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
-import { chatService } from './chat';
-import { produce } from 'immer';
+import lunr from 'lunr';
 const STORAGE_KEY = 'orchid:notebooks:v1';
 const SESSION_ID_KEY = 'orchid:session:id';
 const getSessionId = () => {
@@ -25,6 +24,10 @@ const samplePrompts: Note[] = [
     { id: 'prompt-1', title: 'Summarize Text', content: 'Summarize the following text in three bullet points, focusing on the key outcomes:\n\n[TEXT]', createdAt: Date.now(), updatedAt: Date.now(), tags: ['summarization'], isFavorite: true, folderId: null },
 ];
 type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+export interface SearchResult {
+  note: Note;
+  score: number;
+}
 interface NotebookState {
   notes: Record<string, Note>;
   prompts: Record<string, Note>;
@@ -36,8 +39,12 @@ interface NotebookState {
   lastSynced: number | null;
   currentNotebookId: string;
   notebooks: string[];
+  searchIndex: lunr.Index | null;
+  searchResults: SearchResult[];
   actions: {
     initialize: () => Promise<void>;
+    rebuildIndex: () => void;
+    search: (query: string) => void;
     setActiveNoteId: (id: string | null) => void;
     createNote: (title: string, content?: string) => Note;
     updateNote: (id: string, updates: Partial<Omit<Note, 'id' | 'createdAt'>>) => void;
@@ -52,7 +59,7 @@ interface NotebookState {
     exportNote: (id: string, options: Pick<ExportOptions, 'includeFrontmatter'>) => void;
     exportVault: (options: ExportOptions) => void;
     computeBacklinks: (content: string) => string[];
-    searchNotes: (query: string) => void;
+    setSearchTerm: (query: string) => void;
     syncToServer: () => Promise<void>;
     loadFromServer: (notebookId: string) => Promise<void>;
     switchNotebook: (notebookId: string) => Promise<void>;
@@ -72,6 +79,8 @@ const useNotebookStore = create<NotebookState>()(
     lastSynced: null,
     currentNotebookId: 'default',
     notebooks: ['default'],
+    searchIndex: null,
+    searchResults: [],
     actions: {
       initialize: async () => {
         await get().actions.loadFromServer(get().currentNotebookId);
@@ -91,10 +100,67 @@ const useNotebookStore = create<NotebookState>()(
             console.error("Failed to initialize from localStorage:", error);
           }
         }
+        get().actions.rebuildIndex();
+      },
+      rebuildIndex: () => {
+        const { notes, prompts } = get();
+        const allItems = { ...notes, ...prompts };
+        if (Object.keys(allItems).length === 0) {
+            set({ searchIndex: null });
+            return;
+        }
+        try {
+            const idx = lunr(function () {
+                this.ref('id');
+                this.field('title', { boost: 10 });
+                this.field('content');
+                this.field('tags', { boost: 5 });
+                this.field('backlinks');
+                this.metadataWhitelist = ['position'];
+                Object.values(allItems).forEach(item => {
+                    const backlinks = get().actions.computeBacklinks(item.content).join(' ');
+                    this.add({
+                        id: item.id,
+                        title: item.title,
+                        content: item.content,
+                        tags: item.tags.join(' '),
+                        backlinks: backlinks,
+                    });
+                });
+            });
+            set({ searchIndex: idx });
+        } catch (error) {
+            console.error("Failed to build search index:", error);
+            set({ searchIndex: null });
+        }
+      },
+      search: (query) => {
+        const { searchIndex, notes, prompts } = get();
+        const allItems = { ...notes, ...prompts };
+        if (!query.trim() || !searchIndex) {
+            set({ searchResults: [] });
+            return;
+        }
+        try {
+            const results = searchIndex.search(`${query}* ${query}~1`); // Fuzzy and wildcard search
+            const scoredNotes = results
+                .map(r => ({ note: allItems[r.ref], score: r.score }))
+                .filter(item => item.note); // Ensure note exists
+            set({ searchResults: scoredNotes });
+        } catch (error) {
+            console.error("Search failed:", error);
+            // Fallback to simple substring search
+            const fallbackResults = Object.values(allItems)
+                .filter(note =>
+                    note.title.toLowerCase().includes(query.toLowerCase()) ||
+                    note.content.toLowerCase().includes(query.toLowerCase())
+                )
+                .map(note => ({ note, score: 0.1 }));
+            set({ searchResults: fallbackResults });
+        }
       },
       setActiveNoteId: (id) => {
-        set({ activeNoteId: id });
-        // No need to sync on view change
+        set({ activeNoteId: id, searchTerm: '' }); // Clear search on selection
       },
       createNote: (title, content = '') => {
         const newNote: Note = { id: uuidv4(), title, content, createdAt: Date.now(), updatedAt: Date.now(), tags: [], isFavorite: false, folderId: null };
@@ -104,6 +170,7 @@ const useNotebookStore = create<NotebookState>()(
           state.activeNoteId = newNote.id;
         });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
         return newNote;
       },
       updateNote: (id, updates) => {
@@ -114,6 +181,7 @@ const useNotebookStore = create<NotebookState>()(
           }
         });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
       },
       deleteNote: (id) => {
         set(state => {
@@ -124,6 +192,7 @@ const useNotebookStore = create<NotebookState>()(
           }
         });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
       },
       toggleFavorite: (id) => {
         set(state => {
@@ -140,6 +209,7 @@ const useNotebookStore = create<NotebookState>()(
         const newPrompt: Note = { id: `prompt-${uuidv4()}`, title, content, createdAt: Date.now(), updatedAt: Date.now(), tags: [], isFavorite: false, folderId: null };
         set(state => { state.prompts[newPrompt.id] = newPrompt; });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
         return newPrompt;
       },
       updatePrompt: (id, updates) => {
@@ -148,10 +218,12 @@ const useNotebookStore = create<NotebookState>()(
           if (prompt) Object.assign(prompt, { ...updates, updatedAt: Date.now() });
         });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
       },
       deletePrompt: (id) => {
         set(state => { delete state.prompts[id]; });
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
       },
       importFiles: async (files) => {
         for (const file of files) {
@@ -162,6 +234,7 @@ const useNotebookStore = create<NotebookState>()(
           }
         }
         get().actions.syncToServer();
+        get().actions.rebuildIndex();
       },
       importFromGitHub: async (repo) => {
         set({ syncStatus: 'syncing' });
@@ -180,6 +253,8 @@ const useNotebookStore = create<NotebookState>()(
         } catch (error) {
           console.error("GitHub import failed:", error);
           set({ syncStatus: 'error' });
+        } finally {
+            get().actions.rebuildIndex();
         }
       },
       exportNote: (id, options) => {
@@ -221,7 +296,10 @@ ${content}`;
         while ((match = linkRegex.exec(content)) !== null) { links.push(match[1]); }
         return links;
       },
-      searchNotes: (query) => set({ searchTerm: query }),
+      setSearchTerm: (query) => {
+        set({ searchTerm: query });
+        get().actions.search(query);
+      },
       syncToServer: async () => {
         clearTimeout(syncTimeout);
         syncTimeout = setTimeout(async () => {
@@ -238,6 +316,7 @@ ${content}`;
             if (!response.ok) throw new Error('Failed to sync');
             set({ syncStatus: 'synced', lastSynced: Date.now() });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+            get().actions.rebuildIndex();
           } catch (error) {
             console.error("Sync failed:", error);
             set({ syncStatus: 'error' });
@@ -251,7 +330,7 @@ ${content}`;
           const response = await fetch(`/api/notebook/load/${sessionId}/${notebookId}`);
           if (!response.ok) throw new Error('Failed to load');
           const { data } = await response.json();
-          if (data && Object.keys(data.notes).length > 0) {
+          if (data && data.notes && Object.keys(data.notes).length > 0) {
             set({ ...data, isLoaded: true, syncStatus: 'synced', lastSynced: Date.now() });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
           } else {
@@ -260,6 +339,8 @@ ${content}`;
         } catch (error) {
           console.error("Load from server failed:", error);
           set({ syncStatus: 'error', isLoaded: false });
+        } finally {
+            get().actions.rebuildIndex();
         }
       },
       switchNotebook: async (notebookId) => {
@@ -268,7 +349,7 @@ ${content}`;
       },
       reset: () => {
         localStorage.removeItem(STORAGE_KEY);
-        set({ notes: {}, prompts: {}, noteOrder: [], activeNoteId: null, isLoaded: false });
+        set({ notes: {}, prompts: {}, noteOrder: [], activeNoteId: null, isLoaded: false, searchIndex: null, searchResults: [] });
         get().actions.initialize();
       }
     },
@@ -278,13 +359,7 @@ export const useNotebookActions = () => useNotebookStore((state) => state.action
 export const useNotes = () => {
     const notes = useNotebookStore((state) => state.notes);
     const noteOrder = useNotebookStore((state) => state.noteOrder);
-    const searchTerm = useNotebookStore((state) => state.searchTerm);
-    const orderedNotes = noteOrder.map(id => notes[id]).filter(Boolean);
-    if (!searchTerm) return orderedNotes;
-    return orderedNotes.filter(note =>
-        note.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        note.content.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    return noteOrder.map(id => notes[id]).filter(Boolean);
 };
 export const usePrompts = () => useNotebookStore((state) => Object.values(state.prompts).sort((a, b) => b.updatedAt - a.updatedAt));
 export const useFavoriteNotes = () => useNotebookStore((state) => Object.values(state.notes).filter(n => n.isFavorite).sort((a, b) => b.updatedAt - a.updatedAt));
@@ -296,5 +371,7 @@ export const useActiveNote = () => {
     const activeNoteId = useNotebookStore((state) => state.activeNoteId);
     return activeNoteId ? notes[activeNoteId] : null;
 };
+export const useSearchResults = () => useNotebookStore((state) => state.searchResults);
+export const useSearchTerm = () => useNotebookStore((state) => state.searchTerm);
 useNotebookStore.getState().actions.initialize();
 export default useNotebookStore;
