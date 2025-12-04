@@ -82,7 +82,8 @@ function runSetupCommands() {
     "bun add remark-gfm@^3.0.0",
     "bun add rehype-highlight@^6.0.0",
     "bun add jszip@^3.10.1",
-    "bun add file-saver@^2.0.5"
+    "bun add file-saver@^2.0.5",
+    "bun install react-markdown remark-gfm"
 ];
     
     if (commands.length === 0) {
