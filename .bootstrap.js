@@ -77,7 +77,13 @@ function updateWranglerJsonc() {
 }
 
 function runSetupCommands() {
-    const commands = [];
+    const commands = [
+    "bun add react-markdown@^8.0.7",
+    "bun add remark-gfm@^3.0.0",
+    "bun add rehype-highlight@^6.0.0",
+    "bun add jszip@^3.10.1",
+    "bun add file-saver@^2.0.5"
+];
     
     if (commands.length === 0) {
         console.log('⊘ No setup commands to run');
