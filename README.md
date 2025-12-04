@@ -1,6 +1,6 @@
 # Orchid Notebook
 
-[![Deploy to Cloudflare]([cloudflarebutton])](https://deploy.workers.cloudflare.com/?url=${repositoryUrl})
+[![Deploy to Cloudflare]([![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mikeschlottig/orchid-notebook))](https://deploy.workers.cloudflare.com/?url=${repositoryUrl})
 
 A polished, Obsidian-like markdown notebook with a left GitHub-style file tree and a right pop-out AI assistant cabinet. Orchid Notebook is a linkable, wiki-style markdown notebook designed for LLM enthusiasts. It provides a GitHub-file-tree-like left cabinet that houses Notes (markdown files), Favorite Links, a Prompt Library, Agents.md, and Claude-Skills views. The main canvas is a two-pane editor/viewer with live Markdown rendering, backlinks, and an inline graph hint. A configurable, context-aware AI assistant lives in a right-side popout cabinet (sheet) that can read the current note(s) context, answer questions, assist with refactors, generate prompts, and export configurations.
 
@@ -163,7 +163,7 @@ Deploy to Cloudflare Workers for global edge runtime with Durable Objects for st
    ```
    Or use the button below for one-click deployment.
 
-[![Deploy to Cloudflare]([cloudflarebutton])](https://deploy.workers.cloudflare.com/?url=${repositoryUrl})
+[![Deploy to Cloudflare]([![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mikeschlottig/orchid-notebook))](https://deploy.workers.cloudflare.com/?url=${repositoryUrl})
 
 ### Post-Deployment
 
