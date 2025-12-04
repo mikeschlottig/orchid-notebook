@@ -11,21 +11,29 @@ export const buildContext = (
     allNotes: Note[],
     config: AssistantContextConfig
 ): string => {
-  let context = "You are a helpful AI assistant integrated into the Orchid Notebook application. Your goal is to assist the user with their notes.\n\n";
+  let context = "You are a helpful AI assistant integrated into the Orchid Notebook application.\n\n";
   const sections: { priority: number, title: string, content: string }[] = [];
+  const formatNoteContent = (note: Note) => {
+    let content = `NOTE ("${note.title}"):\n`;
+    if (config.includeFolders && note.path) {
+        content += `Path: ${note.path}\n`;
+    }
+    content += `---\n${note.content}`;
+    return content;
+  };
   if (currentNote) {
-    sections.push({ priority: 1, title: `CURRENT NOTE ("${currentNote.title}")`, content: currentNote.content });
+    sections.push({ priority: 1, title: `CURRENT NOTE`, content: formatNoteContent(currentNote) });
   }
   if (config.includeLinkedNotes && currentNote) {
     const linkedNotes = getLinkedNotes(currentNote.content, allNotes);
     if (linkedNotes.length > 0) {
-        sections.push({ priority: 2, title: "LINKED NOTES", content: linkedNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n') });
+        sections.push({ priority: 2, title: "LINKED NOTES", content: linkedNotes.map(formatNoteContent).join('\n\n') });
     }
   }
   if (config.includeVault) {
     const otherNotes = allNotes.filter(note => note.id !== currentNote?.id);
     if (otherNotes.length > 0) {
-        sections.push({ priority: 3, title: "OTHER NOTES IN VAULT", content: otherNotes.map(note => `NOTE ("${note.title}"):\n---\n${note.content}`).join('\n---\n') });
+        sections.push({ priority: 3, title: "OTHER NOTES IN VAULT", content: otherNotes.map(formatNoteContent).join('\n\n') });
     }
   }
   sections.sort((a, b) => a.priority - b.priority);
@@ -50,7 +58,7 @@ export const askAssistant = (
   return chatService.sendMessage(fullPrompt, model, onChunk);
 };
 export const estimateTokens = (text: string): number => {
-    return Math.ceil((text.split(/\s+/).length) * 1.3);
+    return Math.ceil(text.length / 4); // Rough estimate
 };
 export const exportTranscript = (conversation: { role: 'user' | 'assistant', content: string }[]): { md: string, json: string } => {
     const md = conversation.map(msg => `**${msg.role === 'user' ? 'You' : 'Assistant'}**:\n\n${msg.content}`).join('\n\n---\n\n');
